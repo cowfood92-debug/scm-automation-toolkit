@@ -129,7 +129,7 @@ def make_customs() -> None:
                     "신고번호": f"00000-26-{seq:06d}M",
                     "신고일자": d, "세관": str(rng.choice(customs)), "인도조건": term,
                     "결제금액(USD)": usd, "환율": rate, "운임(KRW)": frt, "보험료(KRW)": ins,
-                    "관세": 0, "수입부가세": vat,
+                    "수입부가세": vat,
                     "통관주차": f"{d:%Y년 %m월} {week}주 통관 요청",
                 })
                 seq += 1

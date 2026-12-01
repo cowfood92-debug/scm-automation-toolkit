@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from core import import_tax as tx
-from core.ui import BLUE, GRAY, INK_2, ORANGE, STATUS, style, won
+from core.ui import BLUE, GRAY, INK_2, STATUS, style, won
 
 ROOT = Path(__file__).parents[1] / "sample_data"
 SAMPLE_DECL = ROOT / "sample_통관내역.xlsx"
@@ -64,7 +64,7 @@ need_check = rec[rec["대사"].isin(["금액 차이", "고지 누락 확인", "�
 # ---------------- 요약 지표 ----------------
 this_month = rec[rec["납부월"] == cur_month]
 k1, k2, k3, k4 = st.columns(4)
-k1.metric(f"{as_of.month}월 납부 예정 세액", won(this_month["세액합계"].sum()),
+k1.metric(f"{as_of.month}월 납부 예정 부가세", won(this_month["수입부가세"].sum()),
           help=f"{cur_month} 고지분 (고지 전 건 포함). 수리일 + 15일이 이번 달인 건")
 k2.metric("납부기한", f"{this_month['납부기한'].max():%m/%d} (D-{(this_month['납부기한'].max() - as_of).days})"
           if len(this_month) else "-")
@@ -102,33 +102,28 @@ if up.empty:
     st.write("기준일부터 45일 안에 납부기한이 있는 건이 없습니다.")
 else:
     st.dataframe(up, hide_index=True, width="stretch", column_config={
-        "부가세": st.column_config.NumberColumn(format="localized"),
-        "세액합계": st.column_config.NumberColumn(format="localized")})
+        "부가세": st.column_config.NumberColumn(format="localized")})
 
 # ---------------- 월별 집계 ----------------
-st.subheader("월별 관세·부가세")
+st.subheader("월별 수입 부가세")
 ms = tx.monthly_summary(rec)
 fig = go.Figure()
 fig.add_bar(x=ms["납부월"], y=ms["부가세"] / 1e8, name="부가세",
             marker=dict(color=BLUE, cornerradius=4), customdata=ms["부가세"],
             hovertemplate="%{x}<br>부가세 %{customdata:,.0f}원<extra></extra>")
-if ms["관세"].sum() > 0:
-    fig.add_bar(x=ms["납부월"], y=ms["관세"] / 1e8, name="관세", marker=dict(color=ORANGE, cornerradius=4),
-                customdata=ms["관세"], hovertemplate="%{x}<br>관세 %{customdata:,.0f}원<extra></extra>")
-    fig.update_layout(barmode="stack")
 for _, r in ms.iterrows():
-    fig.add_annotation(x=r["납부월"], y=r["세액합계"] / 1e8, text=f"{r['세액합계'] / 1e8:.2f}",
+    fig.add_annotation(x=r["납부월"], y=r["부가세"] / 1e8, text=f"{r['부가세'] / 1e8:.2f}",
                        showarrow=False, yshift=10, font=dict(size=11, color=INK_2))
 style(fig, height=340, y_title="억원")
 fig.update_xaxes(dtick="M1", tickformat="%y.%m")
 fig.update_yaxes(tickformat=".1f")
-fig.update_layout(showlegend=bool(ms["관세"].sum() > 0),
-                  title=dict(text="납부월별 세액 (수리일 + 15일 기준 고지월)", font=dict(size=14)))
+fig.update_layout(showlegend=False,
+                  title=dict(text="납부월별 부가세 (수리일 + 15일 기준 고지월)", font=dict(size=14)))
 st.plotly_chart(fig, width="stretch")
 with st.expander("월별 집계표"):
     st.dataframe(ms, hide_index=True, width="stretch", column_config={
         c: st.column_config.NumberColumn(format="localized")
-        for c in ("관세", "부가세", "세액합계", "고지 부가세")})
+        for c in ("부가세", "고지 부가세")})
 
 # ---------------- 한도 ----------------
 st.subheader("월별납부 한도 사용률")

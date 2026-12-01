@@ -1,12 +1,12 @@
 """통관 월납 정리 (수입 부가세 관리) - 계산 로직.
 
-실제 업무 흐름을 그대로 옮겼다.
+실제 업무 흐름을 그대로 옮겼다. 원자재(원지 등)는 관세가 0이라 수입 부가세만 다룬다.
   1) 통관 내역(수입신고필증에서 옮겨 적은 목록)으로 부가세를 검산한다.
-       과세표준 = 결제금액(USD) × 과세환율 + 보험료 + 운임 + 관세
+       과세표준 = 결제금액(USD) × 과세환율 + 보험료 + 운임
        부가세   = 과세표준 × 10%, 10원 미만 절사
   2) UNI-PASS '월별납부 개별고지목록'과 신고번호로 대사한다.
   3) 고지 전인 건은 납부기한과 들어갈 고지월을 예측한다.
-  4) 월별 관세·부가세를 집계하고 월납 한도 사용률을 본다.
+  4) 월별 부가세를 집계하고 월납 한도 사용률을 본다.
   5) 전표 적요 문구를 만든다.
 
 [납부기한 규칙 - 관세법 기준, 단순화]
@@ -34,7 +34,7 @@ DECL_COLS = ["오더넘버", "신고번호", "신고일자", "인도조건", "�
              "운임(KRW)", "보험료(KRW)", "수입부가세"]
 # UNI-PASS 월별납부 개별고지목록에서 쓰는 열
 NOTICE_COLS = ["납부(고지)번호", "신고번호", "수입신고일자", "고지일자", "납부기한",
-               "부가세과세과표", "관세", "부가가치세", "고지금액"]
+               "부가세과세과표", "부가가치세"]
 
 # 인도조건별로 '운임을 따로 더해야 하는지'
 #  - E/F조건(EXW·FCA·FOB 등): 운임이 물품가에 없음 → 운임 더해야 함
@@ -101,7 +101,6 @@ def load_declarations(file) -> pd.DataFrame:
     df["환율"] = _to_money(df["환율"]).astype(float)
     for c in ("운임(KRW)", "보험료(KRW)", "수입부가세"):
         df[c] = _to_money(df[c]).astype("int64")
-    df["관세"] = _to_money(df["관세"]).astype("int64") if "관세" in df else 0
     if "납부방식" not in df:
         df["납부방식"] = PAY_MONTHLY
     df["납부방식"] = df["납부방식"].fillna(PAY_MONTHLY)
@@ -123,15 +122,15 @@ def load_notices(files) -> pd.DataFrame:
     n["신고번호"] = n["신고번호"].str.strip()
     for c in ("수입신고일자", "고지일자", "납부기한"):
         n[c] = _to_date(n[c])
-    for c in ("부가세과세과표", "관세", "부가가치세", "고지금액"):
+    for c in ("부가세과세과표", "부가가치세"):
         n[c] = _to_money(n[c]).astype("int64")
     return n
 
 
 # ---------------------------------------------------------------- 1) 검산
-def calc_vat(usd: float, rate: float, insurance: int, freight: int, duty: int = 0) -> tuple[int, int]:
+def calc_vat(usd: float, rate: float, insurance: int, freight: int) -> tuple[int, int]:
     """(과세표준, 부가세). 과세표준은 원 미만 절사, 부가세는 10원 미만 절사."""
-    base = int(usd * rate + insurance + freight + duty)
+    base = int(usd * rate + insurance + freight)
     vat = int(base * VAT_RATE) // 10 * 10
     return base, vat
 
@@ -151,16 +150,14 @@ def memo(r) -> str:
     parts = f"${r['결제금액(USD)']:,.2f} * {r['환율']:,.2f}"
     if r["보험료(KRW)"] or r["운임(KRW)"]:
         parts += f" + {r['보험료(KRW)']:,} + {r['운임(KRW)']:,}"
-    if r["관세"]:
-        parts += f" + {r['관세']:,}"
     kind = "월납" if r["납부방식"] == PAY_MONTHLY else "건별"
     return f"{r['오더넘버']} 통관부가세 {kind} [{parts} ] * 10%"
 
 
 def verify(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
-    calc = [calc_vat(u, x, i, f, d) for u, x, i, f, d in
-            zip(out["결제금액(USD)"], out["환율"], out["보험료(KRW)"], out["운임(KRW)"], out["관세"])]
+    calc = [calc_vat(u, x, i, f) for u, x, i, f in
+            zip(out["결제금액(USD)"], out["환율"], out["보험료(KRW)"], out["운임(KRW)"])]
     out["과세표준(계산)"] = [b for b, _ in calc]
     out["부가세(계산)"] = [v for _, v in calc]
     out["검산 차이"] = out["수입부가세"] - out["부가세(계산)"]
@@ -182,14 +179,13 @@ def reconcile(decl: pd.DataFrame, notices: pd.DataFrame, as_of: date) -> pd.Data
       목록 누락     : 고지에는 있는데 내 통관 내역에 없음 (특송·샘플 건 등)
     """
     v = verify(decl)
-    n = notices.rename(columns={"관세": "고지 관세", "부가가치세": "고지 부가세"})
+    n = notices.rename(columns={"부가가치세": "고지 부가세"})
     m = v.merge(n, on="신고번호", how="outer", indicator=True)
 
     # 고지목록에만 있는 건은 고지 쪽 값으로 채운다
     only_n = m["_merge"] == "right_only"
     m.loc[only_n, "신고일자"] = m.loc[only_n, "수입신고일자"]
     m.loc[only_n, "납부방식"] = PAY_MONTHLY
-    m["관세"] = m["관세"].fillna(m["고지 관세"]).fillna(0).astype("int64")
     m["수입부가세"] = m["수입부가세"].fillna(m["고지 부가세"]).fillna(0).astype("int64")
 
     m["예상 납부기한"] = [due_date(d, p) for d, p in zip(m["신고일자"], m["납부방식"])]
@@ -212,13 +208,12 @@ def reconcile(decl: pd.DataFrame, notices: pd.DataFrame, as_of: date) -> pd.Data
     m["대사"] = m.apply(status, axis=1)
     m["조건 확인"] = m["조건 확인"].fillna("")
     m["검산"] = m["검산"].fillna("-")  # 목록 누락 건은 검산할 원자료가 없음
-    m["세액합계"] = m["관세"] + m["수입부가세"]
     m["D-day"] = [(d - as_of).days for d in m["납부기한"]]
     m["납부 완료"] = m["납부기한"] < as_of
     keep = ["대사", "검산", "조건 확인", "오더넘버", "HBL", "신고번호", "신고일자", "세관", "인도조건",
-            "결제금액(USD)", "환율", "보험료(KRW)", "운임(KRW)", "관세", "수입부가세", "부가세(계산)",
+            "결제금액(USD)", "환율", "보험료(KRW)", "운임(KRW)", "수입부가세", "부가세(계산)",
             "검산 차이", "고지 부가세", "납부(고지)번호", "고지일자", "납부기한", "납부월", "D-day",
-            "납부방식", "납부 완료", "세액합계", "통관주차", "적요"]
+            "납부방식", "납부 완료", "통관주차", "적요"]
     m = m[[c for c in keep if c in m.columns]]
     return m.sort_values(["신고일자", "신고번호"]).reset_index(drop=True)
 
@@ -226,8 +221,7 @@ def reconcile(decl: pd.DataFrame, notices: pd.DataFrame, as_of: date) -> pd.Data
 # ---------------------------------------------------------------- 3) 집계·한도
 def monthly_summary(rec: pd.DataFrame) -> pd.DataFrame:
     g = rec.groupby("납부월").agg(
-        건수=("신고번호", "count"), 관세=("관세", "sum"), 부가세=("수입부가세", "sum"),
-        세액합계=("세액합계", "sum"), 납부기한=("납부기한", "max"))
+        건수=("신고번호", "count"), 부가세=("수입부가세", "sum"), 납부기한=("납부기한", "max"))
     noticed = rec[rec["납부(고지)번호"].notna()].groupby("납부월")["고지 부가세"].sum()
     g["고지 부가세"] = noticed.reindex(g.index).fillna(0).astype("int64")
     return g.sort_index().reset_index()
@@ -236,15 +230,15 @@ def monthly_summary(rec: pd.DataFrame) -> pd.DataFrame:
 def outstanding_balance(rec: pd.DataFrame) -> pd.DataFrame:
     """월별납부 미납 잔액의 일별 추이.
 
-    수리일에 세액이 쌓이고 납부기한(월말)에 그 달 묶음이 빠진다.
+    수리일에 부가세가 쌓이고 납부기한(월말)에 그 달 묶음이 빠진다.
     이번 달 묶음을 내기 전에 다음 달 묶음(16일 이후 수리분)이 쌓이므로
     월말 직전에 잔액이 가장 커진다.
     """
     m = rec[rec["납부방식"] == PAY_MONTHLY]
     if m.empty:
         return pd.DataFrame(columns=["일자", "미납잔액"])
-    plus = m.groupby("신고일자")["세액합계"].sum()
-    minus = m.groupby("납부기한")["세액합계"].sum()
+    plus = m.groupby("신고일자")["수입부가세"].sum()
+    minus = m.groupby("납부기한")["수입부가세"].sum()
     days = pd.date_range(min(plus.index), max(minus.index)).date
     flow = pd.Series(0, index=days, dtype="int64").add(plus, fill_value=0).sub(minus, fill_value=0)
     bal = flow.cumsum().astype("int64")
@@ -258,7 +252,7 @@ def limit_usage(rec: pd.DataFrame, limit: int) -> pd.DataFrame:
     """
     bal = outstanding_balance(rec)
     m = rec[rec["납부방식"] == PAY_MONTHLY]
-    billed = m.groupby("납부월")["세액합계"].sum()
+    billed = m.groupby("납부월")["수입부가세"].sum()
     if bal.empty:
         return pd.DataFrame()
     bal["월"] = pd.to_datetime(bal["일자"]).dt.strftime("%Y-%m")
@@ -295,7 +289,7 @@ def limit_breach(rec: pd.DataFrame, limit: int) -> pd.DataFrame:
 def upcoming(rec: pd.DataFrame, as_of: date, days: int = 45) -> pd.DataFrame:
     win = rec[(rec["납부기한"] >= as_of) & (rec["납부기한"] <= as_of + timedelta(days=days))]
     g = win.groupby(["납부기한", "납부방식"]).agg(
-        건수=("신고번호", "count"), 부가세=("수입부가세", "sum"), 세액합계=("세액합계", "sum"),
+        건수=("신고번호", "count"), 부가세=("수입부가세", "sum"),
         고지=("납부(고지)번호", lambda s: f"{s.notna().sum()}/{len(s)}건 고지")).reset_index()
     g["D-day"] = [(d - as_of).days for d in g["납부기한"]]
     return g.sort_values("납부기한").reset_index(drop=True)

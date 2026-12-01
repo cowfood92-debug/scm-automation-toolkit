@@ -20,7 +20,7 @@ with c1:
 with c2:
     with st.container(border=True):
         st.subheader("2. 수입 부가세 관리")
-        st.write("수입신고 내역을 올리면 **수리일 기준 납부기한**을 계산하고, 월별 관세·부가세와 "
+        st.write("수입신고 내역을 올리면 **수리일 기준 납부기한**을 계산하고, 월별 부가세와 "
                  "**월별납부 한도 사용률**을 보여 줍니다.")
         st.page_link("pages/2_수입_부가세_관리.py", label="수입 부가세 관리 열기", icon="🧾")
 
