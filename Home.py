@@ -1,27 +1,29 @@
-"""SCM 업무 자동화 도구 모음 - 시작 화면.
+"""수입 실무 자동화 도구 - 시작 화면.
 
 실행:  streamlit run Home.py
 """
 import streamlit as st
 
-st.set_page_config(page_title="SCM 업무 자동화 도구", page_icon="📦", layout="wide")
+st.set_page_config(page_title="수입 실무 자동화 도구", page_icon="📦", layout="wide")
 
-st.title("📦 SCM 업무 자동화 도구")
-st.caption("수입 구매·재고 담당자가 매주 엑셀로 하던 반복 작업을 화면 두 개로 옮겼습니다. "
+st.title("📦 수입 실무 자동화 도구")
+st.caption("원자재 수입을 맡으면서 매달 엑셀로 하던 반복 작업을 화면 두 개로 옮겼습니다. "
            "모든 데이터는 가상의 샘플입니다.")
+
+st.markdown("**반입계획서 → 통관 → 수입 부가세 월납**으로 이어지는 실무 흐름을 그대로 따릅니다.")
 
 c1, c2 = st.columns(2)
 with c1:
     with st.container(border=True):
-        st.subheader("1. 재고 추이 관리")
-        st.write("수불부 엑셀을 올리면 품목별 **월 소요량, 현재고, 재고 개월, 다음 입고 필요일**을 "
-                 "계산하고, 발주가 급한 품목부터 보여 줍니다.")
-        st.page_link("pages/1_재고_추이_관리.py", label="재고 추이 관리 열기", icon="📈")
+        st.subheader("1. 월별 수입 현황")
+        st.write("공급사별 **반입계획서**를 올리면 선적월·입항월 기준 수입량, **월별 통관 실적**, "
+                 "공급사별 리드타임, 운송 중·통관 대기 Lot을 보여 줍니다.")
+        st.page_link("pages/1_월별_수입_현황.py", label="월별 수입 현황 열기", icon="🚢")
 with c2:
     with st.container(border=True):
         st.subheader("2. 수입 부가세 관리")
-        st.write("수입신고 내역을 올리면 **수리일 기준 납부기한**을 계산하고, 월별 부가세와 "
-                 "**월별납부 한도 사용률**을 보여 줍니다.")
+        st.write("통관 내역(필증 목록)과 UNI-PASS 고지목록을 올리면 **부가세 검산, 고지 대사, 납부기한**, "
+                 "월별 부가세와 **월별납부 한도 사용률**을 보여 줍니다.")
         st.page_link("pages/2_수입_부가세_관리.py", label="수입 부가세 관리 열기", icon="🧾")
 
 st.divider()

@@ -9,3 +9,4 @@ venv/
 *.xlsx
 *.pdf
 !sample_data/*.xlsx
+.idea/

@@ -1,171 +1,171 @@
 """가짜 샘플 데이터 생성기.
 
 실제 회사 데이터(거래처명, 단가, B/L·신고번호 등)는 하나도 쓰지 않았다.
-품목명·거래처는 'Supplier A' 같은 가상 이름이고, 수량·금액은 난수로 만들었다.
+공급사는 A사·B사·C사(가상)이고, 날짜·수량·금액·환율은 모두 난수다.
+실무 파일 흐름을 그대로 따라간다.
+
+  반입계획서(공급사별 시트) → 통관된 Lot → 통관 내역(필증 목록) → UNI-PASS 월별납부 고지목록
 
 실행:  python sample_data/generate_samples.py
 """
 from __future__ import annotations
 
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.styles import Font
 
 OUT = Path(__file__).parent
-rng = np.random.default_rng(42)
+sys.path.insert(0, str(OUT.parent))
+from core.import_tax import calc_vat, due_date, next_business_day, pay_month  # noqa: E402
 
-START = date(2025, 12, 1)
-END = date(2026, 11, 30)
+rng = np.random.default_rng(3)
+AS_OF = date(2026, 12, 1)       # 샘플 기준일
+CUTOFF = date(2026, 11, 30)     # 이 날까지 통관 완료
 
-# 품목코드, 품목명, 단위, 영업일 평균 소요, 리드타임(일), 안전재고(개월), 입고 주기(일), 입고/소요 비율
-# 입고/소요 비율이 1보다 작으면 재고가 서서히 줄어든다 (상태별 예시를 만들기 위한 값)
-ITEMS = [
-    ("RM-PB-01", "카톤 원지 A (샘플)", "kg", 5800, 60, 1.5, 28, 1.03),
-    ("RM-PB-02", "카톤 원지 B (샘플)", "kg", 3600, 60, 1.5, 30, 1.00),
-    ("RM-PP-01", "PP 수지 사출용 (샘플)", "kg", 2500, 14, 0.5, 14, 1.06),
-    ("RM-EV-01", "EVOH 수지 (샘플)", "kg", 460, 45, 1.0, 30, 0.90),
-    ("RM-SE-01", "SEBS 컴파운드 (샘플)", "kg", 720, 45, 1.0, 30, 1.12),
-    ("SP-PR-01", "인쇄기 예비부품 (샘플)", "EA", 0.35, 90, 2.0, 60, 1.25),
-]
-SEASON = {12: 0.9, 1: 0.85, 2: 0.9, 3: 1.0, 4: 1.05, 5: 1.1,
-          6: 1.1, 7: 1.0, 8: 0.95, 9: 1.05, 10: 1.1, 11: 1.15}
+# 공급사: 접두어, 월 평균 선적 Lot 수, 해상 운송일(범위), 입항→통관(범위), 톤당 USD,
+#         인도조건, 운임(원) 범위, 보험료(원) 범위, 선사 후보
+SUPPLIERS = {
+    "A사": ("A", 9.0, (14, 28), (3, 16), 1_600, "FCA", (1_200_000, 7_800_000), (14_000, 36_000), ["LINE-1", "LINE-2"]),
+    "B사": ("B", 4.5, (2, 5), (2, 8), 1_400, "FOB", (2_300_000, 3_900_000), (19_000, 21_000), ["LINE-3", "LINE-4"]),
+    "C사": ("C", 4.5, (55, 80), (5, 28), 1_520, "DAP", (0, 0), (0, 0), ["LINE-5", "LINE-6"]),
+}
 
 
-def make_inventory() -> None:
-    ledger, opening, info, inbound = [], [], [], []
-    for code, name, unit, daily, lead, safety, cycle, ratio in ITEMS:
-        monthly = daily * 21.7  # 영업일 기준 월 소요
-        lot = round(monthly * cycle / 30.4 * ratio, -1 if unit == "EA" else -3) or 1
-        if unit == "EA":
-            lot = max(1, round(monthly * cycle / 30.4 * ratio))
-        op = round(monthly * (safety + 0.8), -1 if unit == "EA" else -3)
-        if unit == "EA":
-            op = round(monthly * (safety + 0.8))
-        opening.append({"품목코드": code, "기초재고": op, "기초일자": START})
-        info.append({"품목코드": code, "품목명": name, "리드타임(일)": lead, "안전재고(개월)": safety})
-        # 입고일: 일정 주기로 로트 단위 입고
-        in_days, d = set(), START + timedelta(days=int(rng.integers(3, cycle)))
-        while d <= END:
-            in_days.add(d)
-            d += timedelta(days=cycle + int(rng.integers(-3, 4)))
-        # 날짜 순으로 입고 → 출고. 재고보다 많이 출고하지 않는다 (마이너스 재고 방지)
-        stock, d = op, START
-        while d <= END:
-            if d in in_days:
-                stock += lot
-                ledger.append({"일자": d, "품목코드": code, "품목명": name, "단위": unit,
-                               "입고수량": lot, "출고수량": 0})
-            if d.weekday() < 5:
-                if unit == "EA":
-                    q = int(rng.random() < daily * SEASON[d.month])
-                else:
-                    q = round(daily * SEASON[d.month] * rng.uniform(0.7, 1.3), -1)
-                q = min(q, stock)
-                if q:
-                    stock -= q
-                    ledger.append({"일자": d, "품목코드": code, "품목명": name, "단위": unit,
-                                   "입고수량": 0, "출고수량": q})
-            d += timedelta(days=1)
-
-    # 입고예정(오픈 PO) - 일부 품목만
-    inbound = [
-        {"품목코드": "RM-PB-01", "입고예정일": date(2026, 12, 22), "수량": 120_000, "비고": "선적 완료"},
-        {"품목코드": "RM-PB-01", "입고예정일": date(2027, 1, 20), "수량": 120_000, "비고": "발주 완료"},
-        {"품목코드": "RM-PP-01", "입고예정일": date(2026, 12, 10), "수량": 25_000, "비고": "국내 발주"},
-        {"품목코드": "RM-EV-01", "입고예정일": date(2027, 1, 5), "수량": 10_000, "비고": "선적 대기"},
-        {"품목코드": "RM-SE-01", "입고예정일": date(2026, 12, 14), "수량": 17_000, "비고": "입항 예정"},
-    ]
-
-    led = pd.DataFrame(ledger).sort_values(["일자", "품목코드"]).reset_index(drop=True)
-    with pd.ExcelWriter(OUT / "sample_수불부.xlsx", engine="openpyxl") as xw:
-        led.to_excel(xw, sheet_name="수불부", index=False)
-        pd.DataFrame(opening).to_excel(xw, sheet_name="기초재고", index=False)
-        pd.DataFrame(info).to_excel(xw, sheet_name="품목정보", index=False)
-        pd.DataFrame(inbound).to_excel(xw, sheet_name="입고예정", index=False)
-    print(f"sample_수불부.xlsx: {len(led)}행")
-
-
-def make_customs() -> None:
-    """통관 내역(필증 목록) + UNI-PASS 월별납부 개별고지목록 형식의 가짜 데이터.
-
-    공급사는 A·B·C 세 곳(가상), 오더넘버·HBL·신고번호·세관명·금액·환율 모두 난수.
-    월 고지액이 3억 중반쯤 되도록 규모만 맞췄다.
-    """
-    import sys
-    sys.path.insert(0, str(OUT.parent))
-    from core.import_tax import due_date, pay_month, next_business_day, calc_vat
-    rng = np.random.default_rng(int(__import__("os").environ.get("CUSTOMS_SEED", 3)))  # 재고 샘플과 독립된 난수
-
-    # 공급사 접두어, 인도조건, USD 범위, 운임 범위(원), 보험료 범위(원)
-    sup = {
-        "A": ("FCA", (35_000, 220_000), (1_200_000, 7_800_000), (14_000, 36_000)),
-        "B": ("FOB", (60_000, 125_000), (2_300_000, 3_900_000), (19_000, 21_000)),
-        "C": ("DAP", (60_000, 160_000), (0, 0), (0, 0)),
-    }
-    customs = ["가상세관(가)", "가상세관(나)", "가상세관(다)"]
-    rows, seq, lot = [], 101, {"A": 1, "B": 1, "C": 1}
-    rate = 1_430.0
-    d = date(2025, 12, 17)
-    end = date(2026, 11, 30)
-    while d <= end:
-        if d.weekday() == 0:  # 매주 월요일 과세환율 변동
-            rate = round(min(1_490, max(1_330, rate + rng.normal(0, 9))), 2)
-        if d.weekday() < 5:
-            for _ in range(int(rng.poisson(0.95))):
-                k = str(rng.choice(["A", "B", "C"], p=[0.5, 0.3, 0.2]))
-                term, usd_r, frt_r, ins_r = sup[k]
-                usd = round(float(rng.uniform(*usd_r)), 2)
-                frt = int(rng.uniform(*frt_r)) if frt_r[1] else 0
-                ins = int(rng.uniform(*ins_r) // 10 * 10) if ins_r[1] else 0
-                if k == "A" and rng.random() < 0.15:
-                    ins = 0
-                _, vat = calc_vat(usd, rate, ins, frt)
-                week = (d.day - 1) // 7 + 1
-                rows.append({
-                    "오더넘버": f"{k}26-{lot[k]:03d}-{int(rng.choice([500, 1000]))}",
-                    "HBL": f"SMPL{k}26{seq:05d}",
-                    "신고번호": f"00000-26-{seq:06d}M",
-                    "신고일자": d, "세관": str(rng.choice(customs)), "인도조건": term,
-                    "결제금액(USD)": usd, "환율": rate, "운임(KRW)": frt, "보험료(KRW)": ins,
-                    "수입부가세": vat,
-                    "통관주차": f"{d:%Y년 %m월} {week}주 통관 요청",
+# ------------------------------------------------------------------ 반입계획서
+def make_lots() -> pd.DataFrame:
+    lots = []
+    for sup, (px, per_month, sea, clr, usd_t, term, frt, ins, lines) in SUPPLIERS.items():
+        seq = 1
+        d = date(2025, 10, 1)
+        while d <= date(2027, 2, 28):
+            for _ in range(int(rng.poisson(per_month))):
+                ship = d + timedelta(days=int(rng.integers(0, 28)))
+                kg = int(rng.uniform(80_000, 105_000))
+                roll = int(kg / rng.uniform(820, 900))
+                arrive = ship + timedelta(days=int(rng.integers(*sea)))
+                clear = next_business_day(arrive + timedelta(days=int(rng.integers(*clr))))  # 통관은 영업일
+                lots.append({
+                    "공급사": sup, "Lot": f"{px}{ship:%y}-{seq:03d}-{int(rng.choice([500, 1000]))}",
+                    "선적일": ship, "입항일": arrive, "통관일": clear,
+                    "ROLL": roll, "중량": kg, "SQ": int(kg * rng.uniform(2.7, 3.0)),
+                    "금액": round(kg / 1000 * usd_t * rng.uniform(0.97, 1.03), 2),
+                    "선사": str(rng.choice(lines)), "B/L": f"SMPL{px}{ship:%y}{seq:05d}",
+                    "발주월": f"{(ship - timedelta(days=60)).month}월",
+                    "인도조건": term,
                 })
                 seq += 1
-                lot[k] += 1
+            d = (d.replace(day=28) + timedelta(days=4)).replace(day=1)
+    df = pd.DataFrame(lots).sort_values(["공급사", "선적일"]).reset_index(drop=True)
+
+    # 기준일 기준으로 아직 일어나지 않은 날짜는 비운다 (실제 계획서처럼)
+    df.loc[df["통관일"] > CUTOFF, "통관일"] = None
+    # 선적 전 Lot: 선적일·입항일 미정, 입항은 '27년 1월 중순' 같은 글자로 적어 둔다
+    future = df["선적일"] > AS_OF + timedelta(days=20)
+    df["입항일"] = df["입항일"].astype(object)
+    for i in df.index[future]:
+        a = df.at[i, "입항일"]
+        part = "초" if a.day <= 10 else ("중순" if a.day <= 20 else "말")
+        df.at[i, "입항일"] = f"{a:%y}년 {a.month}월 {part}"
+        df.at[i, "선적일"] = None
+        df.at[i, "금액"] = None
+        df.at[i, "B/L"] = None
+    # 실무에서 흔한 오기: 연도를 잘못 적은 선적일 (12월 → 다음 해로)
+    typo = df.index[(df["공급사"] == "A사") & (df["선적일"].map(lambda x: isinstance(x, date) and x.month == 12 and x.year == 2025))][:2]
+    for i in typo:
+        df.at[i, "선적일"] = df.at[i, "선적일"].replace(year=2026)
+    return df
+
+
+def write_plan(df: pd.DataFrame) -> None:
+    wb = Workbook()
+    wb.remove(wb.active)
+    cols = ["Lot (서류발송)", "선적일", "입항일", "선사", "B/L NO.\n(BOOKING NO.)", "ROLL", "중 량", "S Q",
+            "금 액", "발주월", "LC OPEN", "보세", "배차", "통관"]
+    for sup in SUPPLIERS:
+        ws = wb.create_sheet(f"반입계획서({sup})")
+        ws["A1"] = "2026 반입계획서 (샘플)"
+        ws["A1"].font = Font(bold=True, size=14)
+        ws.append([])
+        ws.append(cols)
+        part = df[df["공급사"] == sup]
+        for _, r in part.iterrows():
+            lc = r["선적일"] - timedelta(days=40) if isinstance(r["선적일"], date) else None
+            ws.append([r["Lot"], r["선적일"], r["입항일"], r["선사"], r["B/L"], r["ROLL"], r["중량"], r["SQ"],
+                       r["금액"], r["발주월"], lc, "보세" if r["인도조건"] != "FOB" else "육송",
+                       r["입항일"] if isinstance(r["입항일"], date) else None, r["통관일"]])
+        ws.append(["T O T A L", None, None, None, None, int(part["ROLL"].sum()), int(part["중량"].sum()),
+                   int(part["SQ"].sum()), round(float(pd.to_numeric(part["금액"]).sum()), 2)])
+        for row in ws.iter_rows(min_row=4):
+            for c in row:
+                if isinstance(c.value, date):
+                    c.number_format = "yyyy-mm-dd"
+    wb.save(OUT / "sample_반입계획서.xlsx")
+    print(f"sample_반입계획서.xlsx: {len(df)} Lot")
+
+
+# ------------------------------------------------------------------ 통관 내역·고지목록
+def make_customs(lots: pd.DataFrame) -> None:
+    cleared = lots[lots["통관일"].map(lambda x: isinstance(x, date))].copy()
+    cleared = cleared[cleared["통관일"] >= date(2025, 12, 17)].sort_values("통관일").reset_index(drop=True)
+
+    # 과세환율: 주 단위로 움직이는 난수
+    rates, rate, d = {}, 1_430.0, date(2025, 12, 1)
+    while d <= CUTOFF:
+        if d.weekday() == 0:
+            rate = round(min(1_490, max(1_330, rate + rng.normal(0, 9))), 2)
+        rates[d] = rate
         d += timedelta(days=1)
+
+    customs = ["가상세관(가)", "가상세관(나)", "가상세관(다)"]
+    rows = []
+    for i, r in cleared.iterrows():
+        term = SUPPLIERS[r["공급사"]][5]
+        frt_r, ins_r = SUPPLIERS[r["공급사"]][6], SUPPLIERS[r["공급사"]][7]
+        frt = int(rng.uniform(*frt_r)) if frt_r[1] else 0
+        ins = int(rng.uniform(*ins_r) // 10 * 10) if ins_r[1] else 0
+        if term == "FCA" and rng.random() < 0.15:
+            ins = 0
+        acc = r["통관일"]
+        x = rates[acc]
+        _, vat = calc_vat(r["금액"], x, ins, frt)
+        rows.append({
+            "오더넘버": r["Lot"], "HBL": r["B/L"], "신고번호": f"00000-26-{101 + i:06d}M",
+            "신고일자": acc, "세관": str(rng.choice(customs)), "인도조건": term,
+            "결제금액(USD)": r["금액"], "환율": x, "운임(KRW)": frt, "보험료(KRW)": ins,
+            "수입부가세": vat, "통관주차": f"{acc:%Y년 %m월} {(acc.day - 1) // 7 + 1}주 통관 요청",
+        })
     df = pd.DataFrame(rows)
 
-    # ---- UNI-PASS 고지목록 (11월 고지분까지 발급됐다고 가정 → 12월분은 아직 고지 전)
-    notice = df.copy()
-    notice["납부월"] = notice["신고일자"].map(pay_month)
-    notice = notice[notice["납부월"] <= "2026-11"]
+    # UNI-PASS 고지목록 (11월 고지분까지 발급됐다고 가정 → 12월분은 아직 고지 전)
     nrows = []
-    for i, (_, r) in enumerate(notice.iterrows()):
-        ym = r["납부월"]
-        y, m = int(ym[:4]), int(ym[5:])
+    for i, r in df.iterrows():
+        ym = pay_month(r["신고일자"])
+        if ym > "2026-11":
+            continue
         base, vat = calc_vat(r["결제금액(USD)"], r["환율"], r["보험료(KRW)"], r["운임(KRW)"])
         nrows.append({"납부(고지)번호": f"000-11-26-{50000 + i:08d}", "신고번호": r["신고번호"],
                       "수입신고일자": r["신고일자"].isoformat(),
-                      "고지일자": next_business_day(date(y, m, 16)).isoformat(),
+                      "고지일자": next_business_day(date(int(ym[:4]), int(ym[5:]), 16)).isoformat(),
                       "납부기한": due_date(r["신고일자"]).isoformat(),
                       "부가세과세과표": base, "관세": 0, "부가가치세": vat})
     nt = pd.DataFrame(nrows)
 
-    # ---- 실무에서 실제로 생기는 예외를 몇 건 심어 둔다 (화면 시연용)
-    # 1) 필증 옮겨 적다가 부가세 오기
-    i1 = df.index[(df["신고일자"] >= date(2026, 9, 1))][3]
+    # 실무에서 생기는 예외 (화면 시연용)
+    i1 = df.index[df["신고일자"] >= date(2026, 9, 1)][3]          # 1) 필증 옮겨 적다가 부가세 오기
     df.loc[i1, "수입부가세"] += 90
-    # 2) FOB인데 운임을 빠뜨림 → 검산 차이 + 조건 경고
     i2 = df.index[(df["인도조건"] == "FOB") & (df["신고일자"] >= date(2026, 10, 1))][0]
-    df.loc[i2, "운임(KRW)"] = 0
-    # 3) 특송 샘플 건: 고지목록에는 있는데 통관 내역에 안 적음
-    extra = {"납부(고지)번호": "000-11-26-00059999", "신고번호": "00000-26-999001M",
+    df.loc[i2, "운임(KRW)"] = 0                                   # 2) FOB인데 운임 누락
+    extra = {"납부(고지)번호": "000-11-26-00059999", "신고번호": "00000-26-999001M",  # 3) 특송 샘플 건
              "수입신고일자": "2026-10-23", "고지일자": "2026-11-16", "납부기한": "2026-11-30",
              "부가세과세과표": 7_851_214, "관세": 0, "부가가치세": 785_120}
     nt = pd.concat([nt, pd.DataFrame([extra])], ignore_index=True)
 
+    # UNI-PASS 엑셀과 같은 열 구성 (원자재라 관세·기타 세목은 0)
     for c in ["교통에너지환경세", "교육세", "개별소비세", "농어촌특별세", "주세", "관세가산세",
               "부가가치가산세", "신고지연가산세", "미신고가산세", "가산금"]:
         nt[c] = 0
@@ -180,5 +180,6 @@ def make_customs() -> None:
 
 
 if __name__ == "__main__":
-    make_inventory()
-    make_customs()
+    lots = make_lots()
+    write_plan(lots)
+    make_customs(lots)
