@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
+~$*.xlsx
+# 실제 업무 파일이 실수로 올라가지 않도록 sample_data 밖의 엑셀/PDF는 무시
+*.xlsx
+*.pdf
+!sample_data/*.xlsx
