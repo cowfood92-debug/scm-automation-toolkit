@@ -6,7 +6,7 @@ from core import import_status as ims
 
 
 def _raw(rows):
-    """실제 반입계획서처럼 제목 줄·빈 줄·헤더·TOTAL 줄이 섞인 시트."""
+    """실제 반입계획서처럼 제목 줄, 빈 줄, 헤더, TOTAL 줄이 섞인 시트."""
     header = ["Lot (서류발송)", "선적일", "입항일", "선사", "ROLL", "중 량", "금 액", "통관"]
     data = [["2026 반입계획서"] + [None] * 7, [None] * 8, header] + rows
     data.append(["T O T A L", None, None, None, 999, 999_999, 999_999, None])
@@ -47,8 +47,8 @@ def test_status_and_lead_time():
     ])
     assert list(df["상태"]) == ["통관 완료", "통관 대기", "운송 중", "선적 예정"]
     lt = ims.lead_times(df).iloc[0]
-    assert lt["선적→입항 평균(일)"] == 19.0   # L1(20일)·L2(18일), 미입항 L3 제외
-    assert lt["입항→통관 평균(일)"] == 9.0    # 통관 완료 L1만
+    assert lt["해상 운송 평균(일)"] == 19.0   # L1(20일)과 L2(18일) 평균, 아직 입항 전인 L3는 제외
+    assert lt["통관 소요 평균(일)"] == 9.0    # 통관 완료 L1만
 
 
 def test_date_typo_flagged_and_excluded_from_lead_time():

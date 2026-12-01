@@ -1,15 +1,15 @@
 """월별 수입 현황 (반입계획서 기준) - 계산 로직.
 
 공급사별 시트로 관리하는 반입계획서 엑셀을 읽어서
-  - 선적월·입항월 기준 월별 수입량(중량·ROLL·금액)
+  - 선적월과 입항월 기준 월별 수입량 (중량, ROLL, 금액)
   - 월별 통관 실적
-  - 공급사별 리드타임(선적→입항, 입항→통관)
+  - 공급사별 리드타임 (선적에서 입항까지, 입항에서 통관까지)
   - Lot별 진행 상태(선적 예정 / 운송 중 / 통관 대기 / 통관 완료)
 를 계산한다.
 
 실제 반입계획서는 사람이 쓰는 엑셀이라 형식이 깔끔하지 않다. 그래서
   - 시트마다 열 순서가 달라도 헤더 이름으로 찾고
-  - 제목 줄·메모 줄·중간에 다시 나오는 헤더 줄·TOTAL 줄은 건너뛰고
+  - 제목 줄과 메모 줄, 중간에 다시 나오는 헤더 줄, TOTAL 줄은 건너뛰고
   - '27년 2월 초' 같은 글자 날짜는 날짜 없음(미정)으로 본다.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from datetime import date
 
 import pandas as pd
 
-# 반입계획서 헤더 → 표준 열 이름 (공백·줄바꿈 제거 후 비교)
+# 반입계획서 헤더를 표준 열 이름으로 바꾼다 (공백과 줄바꿈을 지우고 비교)
 HEADER_MAP = {
     "lot": "Lot",
     "선적일": "선적일",
@@ -90,7 +90,7 @@ def load_plan(file) -> pd.DataFrame:
         raise ValueError("반입계획서에서 'Lot' 헤더가 있는 표를 찾지 못했습니다.")
     df = pd.concat(frames, ignore_index=True)
     for c in ("선적일", "입항일", "통관일"):
-        d = pd.to_datetime(df[c], errors="coerce")  # 글자 날짜 → 미정
+        d = pd.to_datetime(df[c], errors="coerce")  # 글자로 적힌 날짜는 미정
         df[c] = [x.date() if pd.notna(x) else None for x in d]
     for c in ("ROLL", "중량(kg)", "금액(USD)"):
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
@@ -126,24 +126,24 @@ def enrich(df: pd.DataFrame, as_of: date) -> pd.DataFrame:
         return (b - a).days if _is_date(a) and _is_date(b) else None
 
     out["해상(일)"] = [days(a, b) for a, b in zip(out["선적일"], out["입항일"])]
-    out["입항→통관(일)"] = [days(a, b) for a, b in zip(out["입항일"], out["통관일"])]
+    out["통관 소요(일)"] = [days(a, b) for a, b in zip(out["입항일"], out["통관일"])]
 
     def check(r) -> str:
         msgs = []
         if r["해상(일)"] is not None and r["해상(일)"] < 0:
             msgs.append("입항일이 선적일보다 빠름")
-        if r["입항→통관(일)"] is not None and r["입항→통관(일)"] < 0:
+        if r["통관 소요(일)"] is not None and r["통관 소요(일)"] < 0:
             msgs.append("통관일이 입항일보다 빠름")
         if _is_date(r["통관일"]) and r["통관일"] > as_of:
             msgs.append("통관일이 기준일 이후")
-        return " · ".join(msgs)
+        return ", ".join(msgs)
 
     out["날짜 확인"] = out.apply(check, axis=1)
     return out
 
 
 def monthly(df: pd.DataFrame, by: str, suppliers: list[str] | None = None) -> pd.DataFrame:
-    """by = '선적월' | '입항월' | '통관월'. 월 × 공급사 Lot 수·중량·ROLL·금액."""
+    """by = '선적월' | '입항월' | '통관월'. 월과 공급사별 Lot 수, 중량, ROLL, 금액."""
     d = df[df[by].notna()]
     if suppliers:
         d = d[d["공급사"].isin(suppliers)]
@@ -153,7 +153,7 @@ def monthly(df: pd.DataFrame, by: str, suppliers: list[str] | None = None) -> pd
 
 
 def monthly_overview(df: pd.DataFrame, suppliers: list[str] | None = None) -> pd.DataFrame:
-    """월별 선적·입항·통관을 한 표로 (중량 톤, Lot 수)."""
+    """월별 선적, 입항, 통관을 한 표로 (중량 톤, Lot 수)."""
     parts = []
     for by, label in (("선적월", "선적"), ("입항월", "입항"), ("통관월", "통관")):
         m = monthly(df, by, suppliers).groupby("월")[["Lot", "중량(톤)"]].sum()
@@ -171,13 +171,13 @@ def monthly_overview(df: pd.DataFrame, suppliers: list[str] | None = None) -> pd
 
 def lead_times(df: pd.DataFrame) -> pd.DataFrame:
     """공급사별 평균 리드타임.
-    선적→입항은 입항한 Lot, 입항→통관은 통관 완료 Lot만 (예정일·날짜 오류 Lot 제외)."""
+    해상 운송은 입항한 Lot, 통관 소요는 통관 완료 Lot만 계산한다 (예정일과 날짜 오류 Lot 제외)."""
     ok = df[df["날짜 확인"] == ""]
     sea = ok[ok["상태"].isin(["통관 대기", "통관 완료"])].groupby("공급사")["해상(일)"]
-    clr = ok[ok["상태"] == "통관 완료"].groupby("공급사")["입항→통관(일)"]
+    clr = ok[ok["상태"] == "통관 완료"].groupby("공급사")["통관 소요(일)"]
     out = pd.DataFrame({
-        "입항 Lot": sea.count(), "선적→입항 평균(일)": sea.mean(), "선적→입항 최대(일)": sea.max(),
-        "통관 Lot": clr.count(), "입항→통관 평균(일)": clr.mean(), "입항→통관 최대(일)": clr.max(),
+        "입항 Lot": sea.count(), "해상 운송 평균(일)": sea.mean(), "해상 운송 최대(일)": sea.max(),
+        "통관 Lot": clr.count(), "통관 소요 평균(일)": clr.mean(), "통관 소요 최대(일)": clr.max(),
     })
     out.index.name = "공급사"
     return out.round(1).reset_index()

@@ -16,7 +16,7 @@ SAMPLE_NOTICE = ROOT / "sample_월별납부고지목록.xlsx"
 SAMPLE_AS_OF = date(2026, 12, 1)  # 샘플 데이터 기준일 (화면 캡처와 같게 고정)
 
 st.set_page_config(page_title="수입 부가세 관리", page_icon="🧾", layout="wide")
-st.title("🧾 수입 부가세 관리 (통관 월납 정리)")
+st.title("수입 부가세 관리 (통관 월납 정리)")
 
 RECON_ICON = {"일치": "🟢 일치", "고지 전": "⚪ 고지 전", "건별납부": "⚪ 건별납부",
               "금액 차이": "🔴 금액 차이", "고지 누락 확인": "🔴 고지 누락 확인", "목록 누락": "🟡 목록 누락"}
@@ -36,7 +36,7 @@ def load(decl_bytes, notice_bytes_list, sample_mtime: float = 0):
 with st.sidebar:
     st.header("설정")
     up_decl = st.file_uploader("① 통관 내역 (필증 목록)", type=["xlsx"],
-                               help="오더넘버·신고번호·신고일자·인도조건·USD·환율·운임·보험료·수입부가세")
+                               help="오더넘버, 신고번호, 신고일자, 인도조건, USD, 환율, 운임, 보험료, 수입부가세 열이 필요합니다.")
     up_notice = st.file_uploader("② UNI-PASS 월별납부 개별고지목록", type=["xlsx"],
                                  accept_multiple_files=True,
                                  help="UNI-PASS에서 내려받은 엑셀 그대로. 여러 달 파일을 한 번에 올려도 됩니다.")
@@ -77,7 +77,7 @@ k4.metric("확인 필요", f"{len(need_check)}건", help="검산 차이 + 고지
 
 # ---------------- 확인 필요 ----------------
 if len(need_check):
-    st.subheader("⚠️ 확인 필요")
+    st.subheader("확인 필요")
     reason = []
     for _, r in need_check.iterrows():
         msgs = []
@@ -87,7 +87,7 @@ if len(need_check):
             msgs.append(r["조건 확인"])
         if r["대사"] in ("금액 차이", "고지 누락 확인", "목록 누락"):
             msgs.append(r["대사"])
-        reason.append(" · ".join(msgs))
+        reason.append(", ".join(msgs))
     show = need_check.assign(사유=reason).fillna({"오더넘버": "(목록에 없음)", "인도조건": "-"})[
         ["사유", "오더넘버", "신고번호", "신고일자", "인도조건", "운임(KRW)", "수입부가세",
          "부가세(계산)", "고지 부가세", "납부기한"]]
@@ -127,8 +127,8 @@ with st.expander("월별 집계표"):
 
 # ---------------- 한도 ----------------
 st.subheader("월별납부 한도 사용률")
-st.caption("월말에 이번 달 묶음을 내기 전에 다음 달 묶음(16일 이후 수리분)이 이미 쌓이므로, "
-           "**미납 잔액 최고치**가 한도보다 커지는지 봐야 합니다. 한도를 넘은 뒤 신고 건은 건별납부(15일)로 내야 합니다.")
+st.caption("월말에 이번 달 분을 내기 전에 다음 달 분(16일 이후 수리분)이 이미 쌓입니다. "
+           "그래서 미납 잔액 최고치가 한도를 넘는지 봐야 합니다. 한도를 넘은 뒤 신고한 건은 건별납부(15일 이내)로 냅니다.")
 bal = tx.outstanding_balance(rec)
 bal = bal[pd.to_datetime(bal["일자"]) >= pd.Timestamp(ms["납부월"].min() + "-01")]
 f2 = go.Figure()
@@ -175,7 +175,7 @@ st.dataframe(table[[c for c in cols if c in table]], hide_index=True, width="str
                  "환율": st.column_config.NumberColumn(format="%.2f"),
                  **{c: st.column_config.NumberColumn(format="localized")
                     for c in ("보험료(KRW)", "운임(KRW)", "수입부가세", "고지 부가세")}})
-st.caption(f"{sel} 합계: {len(table)}건 · 부가세 {table['수입부가세'].sum():,}원 · "
+st.caption(f"{sel} 합계 {len(table)}건, 부가세 {table['수입부가세'].sum():,}원, "
            f"고지 {int(table['고지 부가세'].fillna(0).sum()):,}원")
 
 buf = BytesIO()
@@ -184,5 +184,5 @@ with pd.ExcelWriter(buf, engine="openpyxl") as xw:
     rec.to_excel(xw, sheet_name="전체", index=False)
     ms.to_excel(xw, sheet_name="월별집계", index=False)
     usage.to_excel(xw, sheet_name="한도사용률", index=False)
-st.download_button("📥 월납 정리 엑셀 다운로드", buf.getvalue(), file_name=f"통관월납정리_{sel}.xlsx",
+st.download_button("월납 정리 엑셀 다운로드", buf.getvalue(), file_name=f"통관월납정리_{sel}.xlsx",
                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

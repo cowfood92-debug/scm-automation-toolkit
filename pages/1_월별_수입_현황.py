@@ -15,7 +15,7 @@ SAMPLE_AS_OF = date(2026, 12, 1)
 SUP_COLORS = [BLUE, ORANGE, AQUA, "#f2a600", "#ee7fac", "#008a17"]  # 공급사 순서대로 고정
 
 st.set_page_config(page_title="월별 수입 현황", page_icon="🚢", layout="wide")
-st.title("🚢 월별 수입 현황 (반입계획서 기준)")
+st.title("월별 수입 현황 (반입계획서 기준)")
 
 
 @st.cache_data
@@ -27,7 +27,7 @@ def load(file_bytes: bytes | None, sample_mtime: float = 0) -> pd.DataFrame:
 with st.sidebar:
     st.header("설정")
     up = st.file_uploader("반입계획서 엑셀 (.xlsx)", type=["xlsx"],
-                          help="공급사별 시트(예: '반입계획서(A사)'). 헤더에 Lot·선적일·입항일·ROLL·중량·금액·통관이 있으면 됩니다.")
+                          help="공급사별 시트(예: '반입계획서(A사)'). 헤더에 Lot, 선적일, 입항일, ROLL, 중량, 금액, 통관이 있으면 됩니다.")
     try:
         raw = load(up.getvalue() if up else None, SAMPLE.stat().st_mtime)
     except ValueError as e:
@@ -68,15 +68,15 @@ waiting = df[df["상태"] == "통관 대기"]
 k4.metric("입항 후 통관 대기", f"{len(waiting)} Lot", help="입항일은 지났는데 통관일이 비어 있는 Lot")
 
 # ---------------- 선적월 + 입항월 ----------------
-st.subheader("월별 선적·입항 (중량)")
-st.caption("선적월은 공급사 출고 기준, 입항월은 국내 도착 기준입니다. 해상 운송 기간만큼 두 막대가 어긋납니다.")
+st.subheader("월별 선적과 입항 (중량)")
+st.caption("선적월은 공급사에서 실은 달이고 입항월은 국내에 도착한 달입니다. 해상 운송 기간만큼 두 막대가 어긋납니다.")
 ov = ims.monthly_overview(df)
 ov = ov[ov["월"].isin(in_range)]
 fig = go.Figure()
 fig.add_bar(x=ov["월"], y=ov["선적(톤)"], name="선적", marker=dict(color=BLUE, cornerradius=4),
-            customdata=ov["선적 Lot"], hovertemplate="%{x} 선적<br>%{y:,.0f}톤 · %{customdata} Lot<extra></extra>")
+            customdata=ov["선적 Lot"], hovertemplate="%{x} 선적<br>%{y:,.0f}톤 (%{customdata} Lot)<extra></extra>")
 fig.add_bar(x=ov["월"], y=ov["입항(톤)"], name="입항", marker=dict(color=ORANGE, cornerradius=4),
-            customdata=ov["입항 Lot"], hovertemplate="%{x} 입항<br>%{y:,.0f}톤 · %{customdata} Lot<extra></extra>")
+            customdata=ov["입항 Lot"], hovertemplate="%{x} 입항<br>%{y:,.0f}톤 (%{customdata} Lot)<extra></extra>")
 style(fig, height=340, y_title="톤")
 fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.08)
 st.plotly_chart(fig, width="stretch")
@@ -90,7 +90,7 @@ for s in suppliers:
     part = cl[cl["공급사"] == s]
     f2.add_bar(x=part["월"], y=part["중량(톤)"], name=s, marker=dict(color=color[s]),
                customdata=part[["Lot", "금액(USD)"]].values,
-               hovertemplate=f"{s}<br>%{{x}}<br>%{{y:,.0f}}톤 · %{{customdata[0]}} Lot<br>"
+               hovertemplate=f"{s}<br>%{{x}}<br>%{{y:,.0f}}톤 (%{{customdata[0]}} Lot)<br>"
                              "$%{customdata[1]:,.0f}<extra></extra>")
 tot = cl.groupby("월")[["중량(톤)", "Lot"]].sum().reset_index()
 for _, r in tot.iterrows():
@@ -101,14 +101,14 @@ f2.update_layout(barmode="stack", legend=dict(traceorder="normal"))
 f2.update_traces(marker_line=dict(color="#ffffff", width=1))
 st.plotly_chart(f2, width="stretch")
 
-with st.expander("월별 요약표 (선적·입항·통관)", expanded=False):
+with st.expander("월별 요약표 (선적, 입항, 통관)", expanded=False):
     st.dataframe(ov, hide_index=True, width="stretch", column_config={
         **{c: st.column_config.NumberColumn(format="%.1f") for c in ("선적(톤)", "입항(톤)", "통관(톤)")},
         "통관 금액(USD)": st.column_config.NumberColumn(format="localized")})
 
 # ---------------- 리드타임 ----------------
 st.subheader("공급사별 리드타임")
-st.caption("선적일·입항일·통관일이 모두 있고 날짜 오류가 없는 Lot 기준")
+st.caption("선적일과 입항일, 통관일이 모두 있고 날짜 오류가 없는 Lot만 계산했습니다.")
 st.dataframe(ims.lead_times(df), hide_index=True, width="stretch")
 
 # ---------------- 진행 중 Lot ----------------
@@ -116,18 +116,18 @@ st.subheader("진행 중인 Lot")
 c1, c2 = st.columns(2)
 cols = ["공급사", "Lot", "선적일", "입항일", "ROLL", "중량(톤)"]
 with c1:
-    st.markdown(f"**🚢 운송 중** · {len(moving)} Lot")
+    st.markdown(f"운송 중 ({len(moving)} Lot)")
     st.dataframe(moving.sort_values("입항일")[cols], hide_index=True, width="stretch",
                  column_config={"중량(톤)": st.column_config.NumberColumn(format="%.1f")})
 with c2:
-    st.markdown(f"**📦 입항 후 통관 대기** · {len(waiting)} Lot")
+    st.markdown(f"입항 후 통관 대기 ({len(waiting)} Lot)")
     w = waiting.assign(경과일=[(as_of - d).days for d in waiting["입항일"]]).sort_values("경과일", ascending=False)
     st.dataframe(w[cols + ["경과일"]], hide_index=True, width="stretch",
                  column_config={"중량(톤)": st.column_config.NumberColumn(format="%.1f")})
 
 bad = df[df["날짜 확인"] != ""]
 if len(bad):
-    st.warning(f"⚠️ 날짜를 확인해야 할 Lot {len(bad)}건 (연도 오기 등)")
+    st.warning(f"날짜를 확인해야 할 Lot이 {len(bad)}건 있습니다. 연도를 잘못 적었을 수 있습니다.")
     st.dataframe(bad[["공급사", "Lot", "선적일", "입항일", "통관일", "날짜 확인"]], hide_index=True, width="stretch")
 
 # ---------------- 다운로드 ----------------
@@ -137,5 +137,5 @@ with pd.ExcelWriter(buf, engine="openpyxl") as xw:
     ims.monthly(df, "통관월").to_excel(xw, sheet_name="월별통관_공급사별", index=False)
     ims.lead_times(df).to_excel(xw, sheet_name="리드타임", index=False)
     df.to_excel(xw, sheet_name="Lot목록", index=False)
-st.download_button("📥 수입 현황 엑셀 다운로드", buf.getvalue(), file_name=f"월별수입현황_{as_of:%Y%m%d}.xlsx",
+st.download_button("수입 현황 엑셀 다운로드", buf.getvalue(), file_name=f"월별수입현황_{as_of:%Y%m%d}.xlsx",
                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

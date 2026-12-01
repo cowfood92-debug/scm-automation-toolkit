@@ -1,4 +1,4 @@
-"""두 화면이 같이 쓰는 색상·차트 스타일."""
+"""두 화면이 같이 쓰는 색상과 차트 스타일."""
 from __future__ import annotations
 
 import plotly.graph_objects as go
